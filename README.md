@@ -32,7 +32,7 @@ No installs. No build step. No frameworks. Pure HTML + CSS + JS.
 | **TVM Worksheet** | Solve for any one of N, I/Y, PV, PMT, FV given the other four |
 | **Cash Flow (CF)** | Enter up to unlimited cash flow periods with frequency multipliers |
 | **NPV** | Net Present Value from CF worksheet at a given discount rate |
-| **IRR** | Internal Rate of Return solved via bisection algorithm |
+| **IRR** | Internal Rate of Return, solved numerically |
 | **STO / RCL** | 10 memory registers (0–9) with persistent values and quick-access overlay |
 
 ### Calculator Functions
@@ -110,7 +110,7 @@ git push origin main
 
 ### TVM Worksheet
 1. Press any TVM key (**N**, **I/Y**, **PV**, **PMT**, **FV**) — the worksheet opens
-2. Fill in the **4 known values**
+2. Fill in the **4 known values**, and set **P/Y** to the number of payments a year (12 = monthly, 1 = yearly). Interest compounds once per payment
 3. Press the **CPT [variable]** button for the unknown
 4. Result appears on the display and fills the field
 
@@ -118,6 +118,7 @@ git push origin main
 ```
 N   = 360    (30-year mortgage = 360 monthly payments)
 I/Y = 6      (6% annual rate)
+P/Y = 12     (12 payments a year)
 PV  = 300000 (loan amount)
 FV  = 0
 
@@ -140,8 +141,8 @@ CF2 = 4000 (× 1)
 CF3 = 5000 (× 1)
 I/Y = 10%
 
-→ NPV = 823.02
-→ IRR = 14.35%
+→ NPV = -210.37
+→ IRR = 8.90%
 ```
 
 ### STO / RCL (Memory Registers)
@@ -154,6 +155,15 @@ The **2ND** key activates the gold secondary functions shown above each key:
 - `2ND` + **CPT** → QUIT (resets display to 0, closes all panels)
 - `2ND` + **LN** → eˣ (e raised to current value)
 - `2ND` + **=** → ANS (recall last result)
+- `2ND` + **I/Y** → P/Y (payments a year)
+- `2ND` + **FV** → CLR TVM (clears the five TVM values)
+- `2ND` + **CE|C** → CLR WORK (clears the open worksheet)
+- `2ND` + **↑** → DEL (erases the last digit, same as **→**)
+
+The other gold labels are not built yet; pressing one says so on the display.
+
+### Order of operations
+Like the real device's default (Chn) mode, sums run in the order you key them: `2 + 3 × 4 = 20`. Use parentheses to change that: `2 + ( 3 × 4 ) = 14`.
 
 ---
 
@@ -192,7 +202,7 @@ The entire calculator is three files you can read start-to-finish in an afternoo
 ## 🔢 Math & Algorithms
 
 ### TVM Solver
-Uses closed-form solutions for FV, PV, and PMT. Solves N and I/Y via **bisection root-finding** on the standard TVM equation:
+Uses closed-form solutions for N, FV, PV, and PMT. Solves I/Y via **bisection root-finding** on the standard TVM equation, where `r = I/Y ÷ 100 ÷ P/Y`:
 
 ```
 PV·(1+r)ⁿ + PMT·[(1+r)ⁿ − 1]/r + FV = 0
@@ -206,7 +216,7 @@ NPV = CF0 + Σ [ CFt / (1+r)^t ]
 ```
 
 ### IRR
-Solved via bisection on NPV(r) = 0 with bracket expansion for convergence across any sign pattern.
+Solved via bisection on NPV(r) = 0, searching outwards from 0%. If several rates fit, the one closest to zero is shown; if none does, an error is shown.
 
 ---
 

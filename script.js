@@ -1,8 +1,6 @@
 /* ── State ────────────────────────────────────────────── */
 const MEM = Array(10).fill(0);          // STO/RCL registers 0-9
-let expression   = "0";                  // current arithmetic expression string
 let lastResult   = 0;                    // ANS
-let pendingOp    = null;                 // 'sto' | 'rcl' | null
 let is2nd        = false;                // 2ND key toggle
 let cfEntries    = [{ cf: 0, freq: 1 }]; // CF worksheet entries
 
@@ -26,6 +24,7 @@ const tvmInputs = {
   pmt: document.getElementById("tvmPMT"),
   fv:  document.getElementById("tvmFV"),
 };
+const tvmPY = document.getElementById("tvmPY");
 
 /* ── Display helpers ─────────────────────────────────── */
 const fmt = (v) => {
@@ -47,7 +46,7 @@ const showError = (msg) => {
   setScreen("Error");
   setExpr(msg);
   setStatus("ERR");
-  expression = "0";
+  resetCalc();
 };
 
 /* ── 2ND key ────────────────────────────────────────── */
@@ -65,30 +64,150 @@ const consume2nd = () => {
   return true;
 };
 
-/* ── Basic expression builder ───────────────────────── */
-const appendValue = (v) => {
-  pendingOp = null;
-  if (expression === "0" && v !== ".") expression = v;
-  else expression += v;
-  setScreen(expression);
-  setExpr("");
+/* ── Arithmetic engine ──────────────────────────────────
+   Chain (Chn) order, the BA II Plus default: operations run in the
+   order they are keyed, so 2 + 3 × 4 = 20. Parentheses override it.
+   Each frame is one open parenthesis level: a running total and the
+   operator waiting for its second number.                          */
+const OP_LABEL   = { "+": "+", "-": "−", "*": "×", "/": "÷", "**": "^" };
+const MAX_DIGITS = 12;
+
+let frames, entry, value, operand;
+const resetCalc = () => {
+  frames  = [{ acc: null, op: null }];
+  entry   = null;   // number being typed, as text (null when not typing)
+  value   = 0;      // number on the display
+  operand = "none"; // "none" | "typed" | "computed" | "group" | "result"
+};
+resetCalc();
+
+const topFrame = () => frames[frames.length - 1];
+
+const applyOp = (a, op, b) => {
+  if (op === "/" && b === 0) throw new Error("Divide by 0");
+  const r = { "+": a + b, "-": a - b, "*": a * b, "/": a / b, "**": a ** b }[op];
+  if (!Number.isFinite(r)) throw new Error("Math error");
+  return r;
 };
 
-const safeEval = () => {
+const showCalc = () => {
+  setScreen(entry ?? fmt(value));
+  setExpr(frames
+    .map((f) => (f.op ? `${fmt(f.acc)} ${OP_LABEL[f.op]} ` : ""))
+    .join("( "));
+};
+
+// Put a finished number on the display, ready to be used in a calculation.
+const setValue = (v, kind = "computed") => {
+  value = v;
+  entry = null;
+  operand = kind;
+  showCalc();
+};
+
+const closeFrame = () => {
+  const f = topFrame();
+  return f.op ? applyOp(f.acc, f.op, value) : value;
+};
+
+const pressOperator = (op) => {
   try {
-    // eslint-disable-next-line no-new-func
-    const result = Function('"use strict"; return (' + expression + ")")();
+    const f = topFrame();
+    // With no new number yet, a second operator replaces the first.
+    if (operand !== "none" || !f.op) f.acc = closeFrame();
+    f.op = op;
+    value = f.acc;
+    entry = null;
+    operand = "none";
+    showCalc();
+  } catch (e) { showError(e.message); }
+};
+
+const pressDigit = (d) => {
+  if (operand === "group") {          // (2 + 3) 4 means (2 + 3) × 4
+    pressOperator("*");
+    if (statusLeft.textContent === "ERR") return;
+  }
+  if (operand === "result") resetCalc();
+  let text = operand === "typed" ? entry : "0";
+  if (d === ".") {
+    if (text.includes(".")) return;
+    text += ".";
+  } else {
+    if (text.replace(/\D/g, "").length >= MAX_DIGITS) return;
+    text = text === "0" ? d : text === "-0" ? "-" + d : text + d;
+  }
+  entry = text;
+  value = Number(text);
+  operand = "typed";
+  showCalc();
+};
+
+// Digits, "." and operators, from the keypad or the keyboard.
+const pressKey = (v) => {
+  if (statusLeft.textContent === "ERR") setStatus("");
+  if (v === "(") {
+    if (operand === "result") resetCalc();
+    else if (operand !== "none") pressOperator("*");
+    frames.push({ acc: null, op: null });
+    entry = null;
+    value = 0;
+    operand = "none";
+    showCalc();
+  } else if (v === ")") {
+    if (frames.length === 1) return;
+    try {
+      const v2 = closeFrame();
+      frames.pop();
+      setValue(v2, "group");
+    } catch (e) { showError(e.message); }
+  } else if (v in OP_LABEL) pressOperator(v);
+  else pressDigit(v);
+};
+
+const pressEquals = () => {
+  try {
+    while (frames.length > 1) {
+      value = closeFrame();
+      frames.pop();
+    }
+    const result = closeFrame();
+    resetCalc();
     lastResult = result;
-    expression = String(result);
-    setScreen(fmt(result));
-    setExpr("");
+    setValue(result, "result");
     setStatus("");
-  } catch {
-    showError("Bad expression");
+  } catch (e) { showError(e.message); }
+};
+
+const pressBackspace = () => {
+  if (operand !== "typed") return;
+  entry = entry.slice(0, -1);
+  if (entry === "" || entry === "-") entry = "0";
+  value = Number(entry);
+  showCalc();
+};
+
+const pressSign = () => {
+  if (operand === "none") {           // sign first, then the digits
+    entry = "0";
+    operand = "typed";
+  }
+  if (operand === "typed") {
+    entry = entry.startsWith("-") ? entry.slice(1) : "-" + entry;
+    value = Number(entry);
+    showCalc();
+  } else {
+    setValue(-value, operand);
   }
 };
 
 /* ── STO / RCL ───────────────────────────────────────── */
+// Bring back a stored number; it starts afresh unless a sum is under way.
+const recallValue = (v) => {
+  if (operand === "result") resetCalc();
+  setValue(v);
+};
+
 const buildRegGrid = (mode) => {
   regGrid.innerHTML = "";
   MEM.forEach((val, i) => {
@@ -97,25 +216,21 @@ const buildRegGrid = (mode) => {
     btn.innerHTML = `<span class="reg-btn-num">${i}</span><span class="reg-btn-val">${fmt(val)}</span>`;
     btn.addEventListener("click", () => {
       if (mode === "sto") {
-        const num = parseFloat(expression);
-        MEM[i] = Number.isFinite(num) ? num : 0;
+        MEM[i] = value;
         setStatus(``, `STO ${i} ✓`);
         setExpr(`Stored to register ${i}`);
       } else {
-        expression = String(MEM[i]);
-        setScreen(fmt(MEM[i]));
+        recallValue(MEM[i]);
         setExpr(`Recalled register ${i}`);
         setStatus("", `RCL ${i}`);
       }
       regOverlay.hidden = true;
-      pendingOp = null;
     });
     regGrid.appendChild(btn);
   });
 };
 
 const openRegOverlay = (mode) => {
-  pendingOp = mode;
   regTitle.textContent = mode === "sto"
     ? "STO — select register (0–9)"
     : "RCL — select register (0–9)";
@@ -125,92 +240,89 @@ const openRegOverlay = (mode) => {
 
 document.getElementById("regCancel").addEventListener("click", () => {
   regOverlay.hidden = true;
-  pendingOp = null;
 });
 
 /* ── TVM solver ──────────────────────────────────────── */
-const tvmVal = (id) => {
-  const raw = tvmInputs[id].value.trim();
+const numVal = (input) => {
+  const raw = input.value.trim();
   if (raw === "") return null;
   const n = Number(raw);
   return Number.isFinite(n) ? n : null;
 };
 
-const bisect = (fn, lo, hi, itr = 150, tol = 1e-9) => {
-  let fLo = fn(lo), fHi = fn(hi);
-  if (fLo === 0) return lo;
-  if (fHi === 0) return hi;
-  for (let e = 0; e < 15 && fLo * fHi > 0; e++) {
-    lo -= 1; hi += 1;
-    fLo = fn(lo); fHi = fn(hi);
-  }
-  if (fLo * fHi > 0) return null;
-  for (let i = 0; i < itr; i++) {
-    const mid = (lo + hi) / 2;
-    const fMid = fn(mid);
-    if (Math.abs(fMid) < tol) return mid;
-    fLo * fMid < 0 ? (hi = mid, fHi = fMid) : (lo = mid, fLo = fMid);
-  }
-  return (lo + hi) / 2;
-};
+// Present value of 1 paid at the end of each of n periods. g = ln(1 + rate).
+const annuity = (g, n) => (g === 0 ? n : -Math.expm1(-g * n) / Math.expm1(g));
 
-const tvmEq = (n, r, pv, pmt, fv) => {
-  if (Math.abs(r) < 1e-12) return pv + pmt * n + fv;
-  const g = Math.pow(1 + r, n);
-  return pv * g + pmt * ((g - 1) / r) + fv;
+// Find the rate where fn(ln(1 + rate)) = 0, searching outwards from 0% so the
+// answer closest to zero wins. Returns null when there is no such rate.
+const solveRate = (fn) => {
+  const f0 = fn(0);
+  if (f0 === 0) return 0;
+  const ends = [{ dir: 1, g: 0, f: f0 }, { dir: -1, g: 0, f: f0 }];
+  for (let g = 0.005; g < 12; g = Math.max(g + 0.005, g * 1.03)) {
+    for (const end of ends) {
+      if (end.done) continue;
+      const next = end.dir * g;
+      const f = fn(next);
+      if (!Number.isFinite(f)) { end.done = true; continue; }
+      if (Math.sign(f) !== Math.sign(end.f)) {
+        let a = end.g, b = next;
+        for (let i = 0; i < 100; i++) {
+          const mid = (a + b) / 2;
+          if (Math.sign(fn(mid)) === Math.sign(end.f)) a = mid; else b = mid;
+        }
+        return Math.expm1((a + b) / 2);
+      }
+      end.g = next;
+      end.f = f;
+    }
+  }
+  return null;
 };
 
 const solveTVM = (target) => {
-  const vals = {
-    n:   tvmVal("n"),
-    iy:  tvmVal("iy"),
-    pv:  tvmVal("pv"),
-    pmt: tvmVal("pmt"),
-    fv:  tvmVal("fv"),
-  };
-  const missing = Object.keys(vals).filter((k) => vals[k] === null);
-  if (missing.length > 1 || (missing.length === 1 && missing[0] !== target)) {
-    showError("Fill 4 TVM fields first");
+  const vals = {};
+  for (const id of Object.keys(tvmInputs)) vals[id] = numVal(tvmInputs[id]);
+  if (Object.keys(vals).some((id) => id !== target && vals[id] === null)) {
+    showError("Fill the other 4 TVM fields first");
+    return;
+  }
+  const { n, iy, pv, pmt, fv } = vals;
+  const perYear = numVal(tvmPY);
+  if (perYear === null || perYear <= 0) { showError("P/Y must be above 0"); return; }
+  if (target !== "n" && n <= 0) { showError("N must be above 0"); return; }
+
+  // I/Y is a yearly rate; interest is charged once per payment period.
+  const r = iy / 100 / perYear;
+  if (target !== "iy" && r <= -1) { showError("I/Y is too low"); return; }
+  const g = Math.log1p(r);
+
+  let result;
+  if (target === "iy") {
+    const rate = solveRate((x) => pv + pmt * annuity(x, n) + fv * Math.exp(-x * n));
+    result = rate === null ? NaN : rate * perYear * 100;
+  } else if (target === "n") {
+    result = r === 0
+      ? -(pv + fv) / pmt
+      : Math.log((pmt / r - fv) / (pmt / r + pv)) / g;
+    if (!(result > 0)) result = NaN;
+  } else {
+    const a = annuity(g, n);
+    const v = Math.exp(-g * n);
+    if (target === "pv")  result = -(pmt * a + fv * v);
+    if (target === "pmt") result = -(pv + fv * v) / a;
+    if (target === "fv")  result = -(pv + pmt * a) / v;
+  }
+  if (!Number.isFinite(result)) {
+    showError("TVM: no solution — check signs");
     return;
   }
 
-  try {
-    let result;
-    const { n, iy, pv, pmt, fv } = vals;
-    const r = (iy ?? 0) / 100;
-
-    if (target === "fv") {
-      result = Math.abs(r) < 1e-12
-        ? -(pv + pmt * n)
-        : -(pv * Math.pow(1 + r, n) + pmt * ((Math.pow(1 + r, n) - 1) / r));
-      tvmInputs.fv.value = fmt(result);
-    } else if (target === "pv") {
-      result = Math.abs(r) < 1e-12
-        ? -(pmt * n + fv)
-        : -((pmt * ((Math.pow(1 + r, n) - 1) / r) + fv) / Math.pow(1 + r, n));
-      tvmInputs.pv.value = fmt(result);
-    } else if (target === "pmt") {
-      result = Math.abs(r) < 1e-12
-        ? -(pv + fv) / n
-        : -((pv * Math.pow(1 + r, n) + fv) * r) / (Math.pow(1 + r, n) - 1);
-      tvmInputs.pmt.value = fmt(result);
-    } else if (target === "n") {
-      result = bisect((periods) => tvmEq(periods, r, pv, pmt, fv), 1e-9, 1000);
-      if (result === null || !Number.isFinite(result)) throw new Error("no solution");
-      tvmInputs.n.value = fmt(result);
-    } else if (target === "iy") {
-      result = bisect((rate) => tvmEq(n, rate, pv, pmt, fv), -0.9999, 100);
-      if (result === null || !Number.isFinite(result)) throw new Error("no solution");
-      result = result * 100;
-      tvmInputs.iy.value = fmt(result);
-    }
-
-    setScreen(fmt(result));
-    setExpr(target.toUpperCase() + " =");
-    setStatus("TVM", `CPT ${target.toUpperCase()} ✓`);
-  } catch {
-    showError("TVM: no solution — check signs");
-  }
+  tvmInputs[target].value = fmt(result);
+  lastResult = result;
+  setValue(result);
+  setExpr((target === "iy" ? "I/Y" : target.toUpperCase()) + " =");
+  setStatus("TVM", `CPT ${target === "iy" ? "I/Y" : target.toUpperCase()} ✓`);
 };
 
 /* ── TVM worksheet buttons ───────────────────────────── */
@@ -289,46 +401,50 @@ document.getElementById("cfClose").addEventListener("click", () => {
 });
 
 /* ── NPV calculation ─────────────────────────────────── */
-const calcNPV = (rate, entries) => {
+// g = ln(1 + rate). Each group of repeated flows is valued in one step.
+const calcNPV = (g, entries) => {
   let npv = entries[0].cf;
   let t = 0;
-  for (let i = 1; i < entries.length; i++) {
-    const freq = entries[i].freq || 1;
-    for (let j = 0; j < freq; j++) {
-      t++;
-      npv += entries[i].cf / Math.pow(1 + rate, t);
-    }
+  for (const { cf, freq } of entries.slice(1)) {
+    if (cf !== 0) npv += cf * annuity(g, freq) * Math.exp(-g * t);
+    t += freq;
   }
   return npv;
+};
+
+const calcIRR = (entries) => {
+  // Leading zero flows only shift time, which does not change the IRR.
+  const first = entries.findIndex((e) => e.cf !== 0);
+  if (first < 0) return null;
+  const { cf, freq } = entries[first];
+  const rest = entries.slice(first + 1);
+  const flows = [{ cf, freq: 1 }];
+  if (first > 0 && freq > 1) flows.push({ cf, freq: freq - 1 });
+  flows.push(...rest);
+  if (!flows.some((e) => e.cf * cf < 0)) return null;
+  return solveRate((g) => calcNPV(g, flows));
 };
 
 document.getElementById("btnCptNPV").addEventListener("click", () => {
   const rateRaw = document.getElementById("cfRate").value.trim();
   if (!rateRaw) { showError("Enter I/Y % first"); return; }
   const rate = Number(rateRaw) / 100;
-  if (!Number.isFinite(rate)) { showError("Invalid I/Y"); return; }
-  try {
-    const npv = calcNPV(rate, cfEntries);
-    lastResult = npv;
-    expression = String(npv);
-    setScreen(fmt(npv));
-    setExpr("NPV =");
-    setStatus("CF", "NPV ✓");
-  } catch { showError("NPV calculation failed"); }
+  if (!Number.isFinite(rate) || rate <= -1) { showError("Invalid I/Y"); return; }
+  const npv = calcNPV(Math.log1p(rate), cfEntries);
+  if (!Number.isFinite(npv)) { showError("NPV calculation failed"); return; }
+  lastResult = npv;
+  setValue(npv);
+  setExpr("NPV =");
+  setStatus("CF", "NPV ✓");
 });
 
 document.getElementById("btnCptIRR").addEventListener("click", () => {
-  try {
-    const fn = (r) => calcNPV(r, cfEntries);
-    const irr = bisect(fn, -0.9999, 10);
-    if (irr === null || !Number.isFinite(irr)) throw new Error("no IRR");
-    const irrPct = irr * 100;
-    lastResult = irrPct;
-    expression = String(irrPct);
-    setScreen(fmt(irrPct));
-    setExpr("IRR (%) =");
-    setStatus("CF", "IRR ✓");
-  } catch { showError("No IRR found — check CF signs"); }
+  const irr = calcIRR(cfEntries);
+  if (irr === null) { showError("No IRR found — check CF signs"); return; }
+  lastResult = irr * 100;
+  setValue(irr * 100);
+  setExpr("IRR (%) =");
+  setStatus("CF", "IRR ✓");
 });
 
 /* ── Panel toggling helpers ─────────────────────────── */
@@ -347,24 +463,37 @@ const openCF = () => {
   setStatus("CF", "");
 };
 
-/* ── Math helpers ────────────────────────────────────── */
-const currentNum = () => {
-  try {
-    // eslint-disable-next-line no-new-func
-    return Function('"use strict"; return (' + expression + ")")();
-  } catch { return parseFloat(expression) || 0; }
+/* ── ↑ / ↓ step through the open worksheet's fields ──── */
+let lastField = null;
+document.addEventListener("focusin", (e) => {
+  if (e.target.tagName === "INPUT") lastField = e.target;
+});
+
+const openPanel = () => [tvmPanel, cfPanel].find((p) => !p.hidden);
+
+const moveField = (step) => {
+  const fields = [...openPanel().querySelectorAll("input")];
+  const at = fields.indexOf(lastField);
+  const next = at < 0 ? 0 : (at + step + fields.length) % fields.length;
+  fields[next].focus();
 };
 
-const applyMath = (fn) => {
+/* ── Math helpers ────────────────────────────────────── */
+// Functions act on the number on the display, not on the whole sum.
+const applyMath = (fn, label) => {
   try {
-    const x = currentNum();
-    const result = fn(x);
-    if (!Number.isFinite(result)) throw new Error("domain error");
-    lastResult = result;
-    expression = String(result);
-    setScreen(fmt(result));
-    setExpr("");
-  } catch (e) { showError(e.message || "Math error"); }
+    const result = fn(value);
+    if (!Number.isFinite(result)) throw new Error("Math error");
+    if (operand === "result") lastResult = result;
+    setValue(result, operand === "result" ? "result" : "computed");
+    if (!topFrame().op && frames.length === 1) setExpr(label);
+  } catch (e) { showError(e.message); }
+};
+
+// After + or −, % means "percent of the first number": 100 + 10 % = 110.
+const pressPercent = () => {
+  const { acc, op } = topFrame();
+  applyMath((x) => (op === "+" || op === "-" ? (acc * x) / 100 : x / 100), "÷ 100");
 };
 
 /* ── Keypad click handler ────────────────────────────── */
@@ -375,10 +504,18 @@ document.getElementById("keypad").addEventListener("click", (e) => {
   const val    = btn.dataset.value;
   const action = btn.dataset.action;
 
+  // ── 2ND functions that are printed on the key but not built ──
+  const label2nd = btn.querySelector(".ks").textContent.trim();
+  if (is2nd && label2nd && !btn.hasAttribute("data-2nd")) {
+    consume2nd();
+    setStatus(statusLeft.textContent, `${label2nd} not available`);
+    return;
+  }
+
   // ── Digit / operator tap ─────────────────────────
   if (val !== undefined) {
     consume2nd();
-    appendValue(val);
+    pressKey(val);
     return;
   }
 
@@ -401,21 +538,17 @@ document.getElementById("keypad").addEventListener("click", (e) => {
     return;
   }
 
-  // ── TVM panel open ───────────────────────────────
+  // ── TVM panel open / 2ND+I/Y = P/Y / 2ND+FV = CLR TVM
   if (action === "tvm") {
-    consume2nd();
-    openTVM();
+    const second = consume2nd();
     const target = btn.dataset.target;
-    if (target && tvmInputs[target]) tvmInputs[target].focus();
-    return;
-  }
-
-  // ── CLR TVM ─────────────────────────────────────
-  if (action === "clrTVM") {
-    consume2nd();
-    Object.values(tvmInputs).forEach((inp) => { inp.value = ""; });
     openTVM();
-    setStatus("TVM", "Cleared");
+    if (second && target === "fv") {
+      Object.values(tvmInputs).forEach((inp) => { inp.value = ""; });
+      setStatus("TVM", "Cleared");
+    } else {
+      (second ? tvmPY : tvmInputs[target]).focus();
+    }
     return;
   }
 
@@ -445,11 +578,10 @@ document.getElementById("keypad").addEventListener("click", (e) => {
   if (action === "equals") {
     if (consume2nd()) {
       // ANS
-      expression = String(lastResult);
-      setScreen(fmt(lastResult));
+      recallValue(lastResult);
       setExpr("ANS");
     } else {
-      safeEval();
+      pressEquals();
     }
     return;
   }
@@ -458,7 +590,7 @@ document.getElementById("keypad").addEventListener("click", (e) => {
   if (action === "cpt") {
     if (consume2nd()) {
       // 2ND + CPT → QUIT: close panels, reset display to 0
-      expression = "0";
+      resetCalc();
       lastResult  = 0;
       tvmPanel.hidden   = true;
       cfPanel.hidden    = true;
@@ -474,20 +606,33 @@ document.getElementById("keypad").addEventListener("click", (e) => {
     return;
   }
 
-  // ── Backspace / DEL ──────────────────────────────
+  // ── → and 2ND+↑ (DEL) erase the last digit ───────
+  if (action === "arrow") { consume2nd(); pressBackspace(); return; }
+
+  // ── ↑ / ↓ ────────────────────────────────────────
   if (action === "backspace") {
-    consume2nd();
-    expression = expression.length > 1 ? expression.slice(0, -1) : "0";
-    setScreen(expression);
+    if (!consume2nd() && openPanel()) moveField(-1);
+    else pressBackspace();
+    return;
+  }
+
+  if (action === "scrollDn") {
+    if (openPanel()) moveField(1);
+    else setStatus("", "Open TVM or CF first");
     return;
   }
 
   // ── Clear all ────────────────────────────────────
   if (action === "clearAll") {
-    is2nd = false;
-    btn2nd.classList.remove("active");
-    expression = "0";
-    pendingOp  = null;
+    if (consume2nd()) {
+      // CLR WORK: empty the open worksheet
+      if (!tvmPanel.hidden) Object.values(tvmInputs).forEach((inp) => { inp.value = ""; });
+      if (!cfPanel.hidden) {
+        cfEntries = [{ cf: 0, freq: 1 }];
+        renderCFList();
+      }
+    }
+    resetCalc();
     regOverlay.hidden = true;
     setScreen("0");
     setExpr("");
@@ -498,110 +643,74 @@ document.getElementById("keypad").addEventListener("click", (e) => {
   // ── Plus/Minus sign flip ─────────────────────────
   if (action === "plusMinus") {
     consume2nd();
-    expression = expression.startsWith("-") ? expression.slice(1) : "-" + expression;
-    setScreen(expression);
+    pressSign();
     return;
   }
 
   // ── Parens ───────────────────────────────────────
-  if (action === "openParen")  { consume2nd(); appendValue("("); return; }
-  if (action === "closeParen") { consume2nd(); appendValue(")"); return; }
+  if (action === "openParen")  { consume2nd(); pressKey("("); return; }
+  if (action === "closeParen") { consume2nd(); pressKey(")"); return; }
 
   // ── ENTER / assign ───────────────────────────────
   if (action === "enter" || action === "assign") {
     consume2nd();
-    safeEval();
+    pressEquals();
     return;
   }
 
   // ── Math functions ───────────────────────────────
-  if (action === "percent") {
-    consume2nd();
-    applyMath((x) => x / 100);
-    setExpr("÷ 100");
-    return;
-  }
+  if (action === "power")   { consume2nd(); pressKey("**"); return; }
+  if (action === "percent") { consume2nd(); pressPercent(); return; }
 
   if (action === "sqrt") {
     consume2nd();
     applyMath((x) => {
       if (x < 0) throw new Error("√ of negative");
       return Math.sqrt(x);
-    });
-    setExpr("√x");
+    }, "√x");
     return;
   }
 
   if (action === "square") {
     consume2nd();
-    applyMath((x) => x * x);
-    setExpr("x²");
+    applyMath((x) => x * x, "x²");
     return;
   }
 
-  if (action === "reciprocal") {
+  if (action === "reciprocal" || action === "inv") {
     consume2nd();
     applyMath((x) => {
       if (x === 0) throw new Error("Divide by 0");
       return 1 / x;
-    });
-    setExpr("1/x");
+    }, action === "inv" ? "INV" : "1/x");
     return;
   }
 
   if (action === "ln") {
     if (consume2nd()) {
-      // eˣ
-      applyMath((x) => Math.exp(x));
-      setExpr("eˣ");
+      applyMath((x) => Math.exp(x), "eˣ");
     } else {
       applyMath((x) => {
         if (x <= 0) throw new Error("LN domain error");
         return Math.log(x);
-      });
-      setExpr("LN");
+      }, "LN");
     }
-    return;
   }
-
-  if (action === "inv") {
-    consume2nd();
-    applyMath((x) => 1 / x);
-    setExpr("INV");
-    return;
-  }
-
-  if (action === "power") {
-    // Enters y^x mode: append ** operator so user types exponent
-    consume2nd();
-    if (!expression.endsWith("**")) {
-      expression += "**";
-    }
-    setScreen(expression);
-    return;
-  }
-
-  // ── Unimplemented keys – show label ─────────────
-  consume2nd();
 });
 
 /* ── Keyboard support ────────────────────────────────── */
 window.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT") return; // don't intercept worksheet inputs
+  if (e.ctrlKey || e.metaKey || e.altKey) return; // leave copy etc. alone
 
-  if (/^[0-9]$/.test(e.key) || ["+", "-", "/", ".", "(", ")"].includes(e.key)) {
-    appendValue(e.key);
+  if (/^[0-9]$/.test(e.key) || ["+", "-", "*", "/", ".", "(", ")"].includes(e.key)) {
+    pressKey(e.key);
     return;
   }
-  if (e.key === "*") { appendValue("*"); return; }
-  if (e.key === "Enter" || e.key === "=") { e.preventDefault(); safeEval(); return; }
-  if (e.key === "Backspace") {
-    expression = expression.length > 1 ? expression.slice(0, -1) : "0";
-    setScreen(expression);
-    return;
-  }
+  if (e.key === "Enter" || e.key === "=") { e.preventDefault(); pressEquals(); return; }
+  if (e.key === "Backspace") { pressBackspace(); return; }
   if (e.key === "Escape" || e.key.toLowerCase() === "c") {
-    expression = "0"; setScreen("0"); setExpr(""); setStatus("");
+    resetCalc(); setScreen("0"); setExpr(""); setStatus("");
   }
 });
 
