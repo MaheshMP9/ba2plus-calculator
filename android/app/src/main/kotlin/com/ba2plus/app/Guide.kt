@@ -1,0 +1,65 @@
+package com.ba2plus.app
+
+/** The key guide and error list, in plain words. */
+class Entry(val keys: String, val name: String, val text: String)
+class Section(val title: String, val entries: List<Entry>)
+
+val guide = listOf(
+    Section("Everyday keys", listOf(
+        Entry("2ND", "Second function", "Makes the next key do what is printed above it."),
+        Entry("CE|C", "Clear", "Clears the number you are typing. Press again to clear the whole sum, or to leave a worksheet."),
+        Entry("→", "Backspace", "Removes the last digit you typed."),
+        Entry("+|−", "Change sign", "Type the number first, then press it."),
+        Entry("2ND QUIT", "Normal mode", "Leaves any worksheet and clears the sum."),
+        Entry("STO · RCL", "Memories", "Follow with a digit, 0 to 9. STO + 3 adds to memory 3; −, ×, ÷ and yˣ work too."),
+        Entry("2ND ANS", "Last answer", "Brings back the last result, also from a worksheet."),
+        Entry("2ND K", "Repeat a sum", "3 × 2ND K 8 = stores “× 8”. Then type 7 = to get 7 × 8."),
+        Entry("2ND ROUND", "Round", "Drops the hidden decimals so the number is exactly what you see."),
+        Entry("2ND RAND", "Random number", "A number between 0 and 1."),
+        Entry("INV · 2ND HYP", "Inverse and hyperbolic", "Press before SIN, COS or TAN. INV SIN gives the angle."),
+        Entry("2ND nCr · nPr", "Combinations, permutations", "52 2ND nCr 5 = counts the poker hands."),
+    )),
+    Section("Loans and savings", listOf(
+        Entry("N", "Number of payments", "Type years, then 2ND xP/Y, then N to convert years to payments."),
+        Entry("I/Y", "Interest rate per year", "Type 8.5 for 8.5%."),
+        Entry("PV", "Present value", "The amount today, such as a loan."),
+        Entry("PMT", "Payment", "The amount paid each period."),
+        Entry("FV", "Future value", "The amount at the end."),
+        Entry("CPT", "Compute", "CPT, then the key you want to find. Money you receive is positive; money you pay is negative."),
+        Entry("2ND P/Y", "Payments per year", "12 for monthly, 1 for yearly. ↓ shows C/Y, how often interest is added."),
+        Entry("2ND BGN", "Start or end", "2ND SET switches between paying at the end (END) and the start (BGN) of each period."),
+        Entry("2ND AMORT", "Repayment schedule", "Set the first and last payment, then ↓ for balance, principal and interest."),
+        Entry("2ND CLR TVM", "Clear the five values", "Do this before a new problem. P/Y and BGN stay as they are."),
+    )),
+    Section("Worksheets", listOf(
+        Entry("↑ ↓", "Move", "Step through the lines of a worksheet."),
+        Entry("ENTER", "Store", "Saves the number you typed on the line shown."),
+        Entry("2ND SET", "Change a setting", "Steps through the choices when SET is lit."),
+        Entry("2ND INS · DEL", "Insert or delete", "For cash flows and statistics data."),
+        Entry("2ND CLR WORK", "Clear the worksheet", "Clears only the worksheet you are in."),
+        Entry("CF", "Cash flows", "The starting amount, then up to 24 amounts, each with how often it repeats."),
+        Entry("NPV", "Net present value", "Enter your rate, press ↓, then CPT."),
+        Entry("IRR", "Rate of return", "Press CPT."),
+        Entry("2ND BOND", "Bonds", "Price, yield and accrued interest. Type dates as MM.DDYY."),
+        Entry("2ND DEPR", "Depreciation", "Straight line, sum of the years’ digits, or declining balance."),
+        Entry("2ND DATA · STAT", "Statistics", "Up to 50 points, with averages, spread and trend lines."),
+        Entry("2ND Δ%", "Percent change", "Also markups and yearly growth."),
+        Entry("2ND ICONV", "Interest conversion", "Between the advertised and the true yearly rate."),
+        Entry("2ND DATE", "Dates", "Days between dates, or a date a number of days away."),
+        Entry("2ND PROFIT", "Profit margin", "Cost, selling price and margin."),
+        Entry("2ND BRKEVN", "Breakeven", "How many you must sell."),
+        Entry("2ND MEM", "Memory list", "See and change all ten memories."),
+        Entry("2ND FORMAT", "Settings", "Decimals, degrees or radians, date and number style, order of operations."),
+        Entry("2ND RESET", "Reset", "Then ENTER. Clears everything and restores the factory settings."),
+    )),
+    Section("Error messages", listOf(
+        Entry("Error 1", "Too large, or divided by zero", "Also appears when there is no statistics data yet."),
+        Entry("Error 2", "Not allowed here", "Such as the square root of a negative number, or P2 before P1."),
+        Entry("Error 3", "Too many steps waiting", "More than 8 unfinished operations or 15 parentheses."),
+        Entry("Error 4", "Out of range", "The value is too small or too large for this line."),
+        Entry("Error 5", "No solution", "Check the signs: you need money going out and money coming in."),
+        Entry("Error 6", "Invalid date", "Type MM.DDYY, for example 6.1296. A bond must mature after you buy it."),
+        Entry("Error 7", "Could not find an answer", "The problem is too complex to solve."),
+        Entry("CE|C", "Clear an error", "No other key works until you press it."),
+    )),
+)
